@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Content 弹框原型 · popup_translation</title>
+<style>
+  :root {
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --primary-light: #eff6ff;
+    --on-primary: #ffffff;
+    --bg: #f1f3f5;
+    --surface: #ffffff;
+    --fg: #1a2332;
+    --muted-fg: #64748b;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --success: #16a34a;
+    --danger: #d03050;
+    --radius: 8px;
+    --radius-sm: 6px;
+    --hl: rgba(37, 99, 235, 0.14);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #dde1e6;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 36px 16px 64px;
+    gap: 14px;
+    color: var(--fg);
+  }
+
+  .stage-label {
+    font-size: 12px;
+    color: #6b7280;
+    letter-spacing: 0.5px;
+  }
+
+  /* ============================================================
+     模拟浏览器窗口 / 网页内容
+     ============================================================ */
+  .browser {
+    width: 920px;
+    max-width: 100%;
+    background: var(--surface);
+    border-radius: 12px;
+    box-shadow: 0 10px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .browser-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    background: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+  }
+  .browser-dots { display: flex; gap: 6px; }
+  .browser-dots span { width: 10px; height: 10px; border-radius: 50%; background: #cbd5e1; }
+  .browser-dots span:nth-child(1) { background: #f87171; }
+  .browser-dots span:nth-child(2) { background: #fbbf24; }
+  .browser-dots span:nth-child(3) { background: #34d399; }
+  .browser-url {
+    flex: 1;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--muted-fg);
+  }
+
+  .browser-viewport {
+    position: relative;
+    height: 520px;
+    overflow: hidden;
+    background: #fff;
+  }
+
+  .page {
+    padding: 28px 44px;
+    font-size: 15px;
+    line-height: 1.85;
+    color: #1f2937;
+    user-select: text;
+  }
+  .page h1 { font-size: 22px; margin-bottom: 6px; letter-spacing: -0.2px; }
+  .page .page-sub { font-size: 13px; color: var(--muted-fg); margin-bottom: 18px; }
+  .page p { margin-bottom: 14px; max-width: 680px; }
+  .page code {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 0.92em;
+    background: #f1f5f9;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* 可翻译句子：悬停高亮 */
+  .sentence {
+    border-radius: 3px;
+    cursor: pointer;
+    transition: background 120ms;
+  }
+  .sentence:hover,
+  .sentence.hovered { background: var(--hl); }
+
+  /* ============================================================
+     划词触发的【弹】图标
+     ============================================================ */
+  .selection-badge {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--primary);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.4);
+    cursor: pointer;
+    z-index: 30;
+    user-select: none;
+    transition: transform 120ms;
+  }
+  .selection-badge:hover { transform: scale(1.1); }
+  .selection-badge.hidden { display: none; }
+
+  /* ============================================================
+     翻译卡片
+     ============================================================ */
+  .tr-card {
+    position: absolute;
+    width: 320px;
+    background: var(--surface);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 12px;
+    box-shadow: 0 12px 36px rgba(15, 23, 42, 0.20), 0 2px 8px rgba(15, 23, 42, 0.08);
+    z-index: 40;
+    overflow: hidden;
+    font-size: 13px;
+    display: none;
+    flex-direction: column;
+  }
+  .tr-card.visible { display: flex; }
+  .tr-card.dragging { box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28); }
+
+  /* ---------- 头部：拖动 / 语言 / 原文开关 / 固定 / 关闭 ---------- */
+  .tr-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px 7px 4px;
+    background: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    cursor: grab;
+  }
+  .tr-header:active { cursor: grabbing; }
+
+  .drag-handle {
+    width: 18px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #cbd5e1;
+    flex: none;
+  }
+
+  .lang-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .lang-chip {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: var(--muted-fg);
+    white-space: nowrap;
+  }
+  .lang-chip.active {
+    background: var(--primary-light);
+    color: var(--primary);
+    border: 1px solid #bfdbfe;
+  }
+  .swap-btn {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--muted-fg);
+    padding: 2px;
+    border-radius: 50%;
+    display: flex;
+  }
+  .swap-btn:hover { color: var(--primary); background: var(--primary-light); }
+  .swap-btn svg { transition: transform 200ms ease; }
+  .swap-btn.spin svg { transform: rotate(180deg); }
+
+  .header-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  /* 关闭原文开关 */
+  .src-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted-fg);
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 6px;
+    user-select: none;
+    white-space: nowrap;
+  }
+  .src-toggle:hover { background: #eef2f7; color: var(--fg); }
+
+  .switch {
+    position: relative;
+    width: 28px;
+    height: 16px;
+    flex: none;
+    display: inline-block;
+  }
+  .switch input {
+    position: absolute;
+    opacity: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    cursor: pointer;
+    z-index: 1;
+  }
+  .switch .track {
+    position: absolute;
+    inset: 0;
+    background: var(--border-strong);
+    border-radius: 8px;
+    transition: background 180ms;
+  }
+  .switch .thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    transition: transform 180ms;
+  }
+  .switch input:checked + .track { background: var(--primary); }
+  .switch input:checked + .track .thumb { transform: translateX(12px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border: none;
+    background: transparent;
+    border-radius: 6px;
+    color: var(--muted-fg);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    transition: background 140ms, color 140ms;
+  }
+  .icon-btn:hover { background: #e2e8f0; color: var(--fg); }
+  .icon-btn.active { color: var(--primary); background: var(--primary-light); }
+
+  /* ---------- 面板通用 ---------- */
+  .panel-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: #94a3b8;
+    margin-bottom: 4px;
+    text-transform: uppercase;
+  }
+
+  /* ---------- 原文面板（可折叠） ---------- */
+  .tr-source {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 200ms ease;
+    border-bottom: 1px solid var(--border);
+  }
+  .tr-source.collapsed {
+    grid-template-rows: 0fr;
+    border-bottom-color: transparent;
+  }
+  .tr-source-inner { overflow: hidden; }
+  .tr-source-body {
+    padding: 9px 12px 10px;
+    background: #f8fafc;
+  }
+  .source-text {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--muted-fg);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* ---------- 译文面板 ---------- */
+  .tr-result { padding: 10px 12px 12px; }
+  .result-text {
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--fg);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .result-text.loading { color: #94a3b8; }
+  .result-text.error { color: var(--danger); }
+
+  .copy-btn {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--muted-fg);
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    padding: 2px 5px;
+    border-radius: 5px;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 500;
+  }
+  .copy-btn:hover { background: #eef2f7; color: var(--fg); }
+  .copy-btn .check { display: none; color: var(--success); }
+  .copy-btn.copied .check { display: inline; }
+  .copy-btn.copied .copy { display: none; }
+
+  /* 重试按钮 */
+  .retry-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .retry-btn:hover { border-color: var(--primary); color: var(--primary); }
+
+  .spinner {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border: 2px solid #cbd5e1;
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin 700ms linear infinite;
+    vertical-align: -2px;
+    margin-right: 4px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 已固定时卡片边框提示 */
+  .tr-card.pinned {
+    border-color: #bfdbfe;
+    box-shadow: 0 12px 36px rgba(37, 99, 235, 0.22), 0 0 0 2px rgba(37, 99, 235, 0.16);
+  }
+
+  /* ============================================================
+     下方状态画廊
+     ============================================================ */
+  .gallery-title {
+    margin-top: 26px;
+    font-size: 13px;
+    color: #6b7280;
+    letter-spacing: 0.4px;
+  }
+  .gallery {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    justify-content: center;
+    align-items: flex-start;
+    max-width: 1100px;
+  }
+  .gallery-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .gallery-item .cap {
+    font-size: 12px;
+    color: #6b7280;
+  }
+  .tr-card.static {
+    position: relative;
+    display: flex;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tr-source, .switch .track, .switch .thumb, .swap-btn svg { transition: none; }
+    .spinner { animation-duration: 1.5s; }
+  }
+</style>
+</head>
+<body>
+
+<div class="stage-label">Content 弹框原型 · 悬停句子 / 划词触发 / 拖动 / 固定 / 关闭原文</div>
+
+<!-- ==================== 模拟网页 ==================== -->
+<div class="browser" role="application" aria-label="模拟网页与翻译弹框">
+  <div class="browser-bar">
+    <div class="browser-dots"><span></span><span></span><span></span></div>
+    <div class="browser-url">https://spring.io/guides/gs/spring-boot</div>
+  </div>
+
+  <div class="browser-viewport" id="viewport">
+    <div class="page" id="page">
+      <h1>Spring Boot Reference</h1>
+      <div class="page-sub">Quick Start Guide · 提示：鼠标移到句子或选中文字试试</div>
+
+      <p>
+        <span class="sentence" data-zh="Spring Boot 让你可以轻松创建独立的、生产级的、基于 Spring 的应用程序。">Spring Boot makes it easy to create stand-alone, production-grade Spring based Applications that you can &quot;just run&quot;.</span>
+      </p>
+      <p>
+        <span class="sentence" data-zh="我们对 Spring 平台和第三方库持有自己的看法，因此你可以尽可能少地从头开始。">We take an opinionated view of the Spring platform and third-party libraries so you can get started with minimum fuss.</span>
+        <span class="sentence" data-zh="大多数 Spring Boot 应用只需要极少的 Spring 配置。">Most Spring Boot applications need very little Spring configuration.</span>
+      </p>
+      <p>
+        <span class="sentence" data-zh="你可以使用 Spring Boot 创建 Java 应用，并通过 <code>java -jar</code> 或更传统的 WAR 部署来运行它们。">You can use Spring Boot to create Java applications that can be started by using <code>java -jar</code> or more traditional WAR deployments.</span>
+      </p>
+      <p>
+        <span class="sentence" data-zh="我们的主要目标是：为所有 Spring 开发提供更快、更广泛的入门体验。">Our primary goals are: Provide a radically faster and widely accessible getting started experience for all Spring development.</span>
+      </p>
+      <p>
+        <span class="sentence" data-zh="开箱即用，但随着需求开始偏离默认值时，也能迅速摆脱这种默认。">Be opinionated out of the box but get out of the way quickly as requirements start to diverge from the defaults.</span>
+      </p>
+      <p>
+        <span class="sentence" data-zh="提供一系列对大型项目类常见的非功能性特性，如内嵌服务器、安全、指标、健康检查、外部化配置等。">Provide a range of non-functional features that are common to large classes of projects such as embedded servers, security, metrics, health checks, and externalized configuration.</span>
+      </p>
+    </div>
+
+    <!-- 划词触发的【弹】图标 -->
+    <div class="selection-badge hidden" id="selectionBadge" title="点击翻译选中的文字">弹</div>
+
+    <!-- 翻译卡片（浮动） -->
+    <div class="tr-card" id="trCard" role="dialog" aria-label="翻译弹框">
+      <div class="tr-header" id="trHeader">
+        <span class="drag-handle" title="按住拖动" aria-hidden="true">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+
+        <div class="lang-bar" aria-label="翻译方向">
+          <span class="lang-chip" id="srcLang">英文</span>
+          <button type="button" class="swap-btn" id="swapBtn" aria-label="交换翻译方向" title="交换翻译方向">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </button>
+          <span class="lang-chip active" id="dstLang">中文</span>
+        </div>
+
+        <div class="header-actions">
+          <!-- 关闭原文开关：关闭后折叠隐藏原文面板 -->
+          <label class="src-toggle" title="关闭后折叠隐藏原文面板">
+            <span>原文</span>
+            <span class="switch">
+              <input type="checkbox" id="showSrc" checked aria-label="显示原文，关闭则折叠隐藏原文面板">
+              <span class="track"><span class="thumb"></span></span>
+            </span>
+          </label>
+
+          <button type="button" class="icon-btn" id="pinBtn" aria-label="固定当前位置" title="固定当前位置">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </button>
+
+          <button type="button" class="icon-btn" id="closeBtn" aria-label="关闭" title="关闭">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="tr-source" id="trSource">
+        <div class="tr-source-inner">
+          <div class="tr-source-body">
+            <div class="panel-label">原文</div>
+            <div class="source-text" id="srcText"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tr-result">
+        <div class="panel-label">
+          <span>译文</span>
+          <button type="button" class="copy-btn" id="copyBtn" aria-label="复制译文">
+            <svg class="copy" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <svg class="check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5"/>
+            </svg>
+            <span class="copy-label">复制</span>
+          </button>
+        </div>
+        <div class="result-text" id="resultText"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 状态画廊 ==================== -->
+<div class="gallery-title">状态预览 · 静态展示</div>
+<div class="gallery">
+
+  <!-- 1. 默认：原文展开 -->
+  <div class="gallery-item">
+    <div class="tr-card static">
+      <div class="tr-header">
+        <span class="drag-handle">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+        <div class="lang-bar">
+          <span class="lang-chip">英文</span>
+          <span class="swap-btn" style="pointer-events:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </span>
+          <span class="lang-chip active">中文</span>
+        </div>
+        <div class="header-actions">
+          <label class="src-toggle"><span>原文</span>
+            <span class="switch"><input type="checkbox" checked disabled><span class="track"><span class="thumb"></span></span></span>
+          </label>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </span>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="tr-source">
+        <div class="tr-source-inner">
+          <div class="tr-source-body">
+            <div class="panel-label">原文</div>
+            <div class="source-text">Spring Boot makes it easy to create stand-alone, production-grade Spring based Applications that you can "just run".</div>
+          </div>
+        </div>
+      </div>
+      <div class="tr-result">
+        <div class="panel-label"><span>译文</span></div>
+        <div class="result-text">Spring Boot 让你可以轻松创建独立的、生产级的、基于 Spring 的应用程序，直接“运行”即可。</div>
+      </div>
+    </div>
+    <div class="cap">A · 默认：原文展开</div>
+  </div>
+
+  <!-- 2. 关闭原文：折叠 -->
+  <div class="gallery-item">
+    <div class="tr-card static">
+      <div class="tr-header">
+        <span class="drag-handle">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+        <div class="lang-bar">
+          <span class="lang-chip">英文</span>
+          <span class="swap-btn" style="pointer-events:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </span>
+          <span class="lang-chip active">中文</span>
+        </div>
+        <div class="header-actions">
+          <label class="src-toggle"><span>原文</span>
+            <span class="switch"><input type="checkbox" disabled><span class="track"><span class="thumb"></span></span></span>
+          </label>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </span>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="tr-source" style="grid-template-rows:0fr">
+        <div class="tr-source-inner">
+          <div class="tr-source-body">
+            <div class="panel-label">原文</div>
+            <div class="source-text">Spring Boot makes it easy…</div>
+          </div>
+        </div>
+      </div>
+      <div class="tr-result">
+        <div class="panel-label"><span>译文</span></div>
+        <div class="result-text">Spring Boot 让你可以轻松创建独立的、生产级的、基于 Spring 的应用程序，直接“运行”即可。</div>
+      </div>
+    </div>
+    <div class="cap">B · 关闭原文：原文面板折叠</div>
+  </div>
+
+  <!-- 3. 已固定 -->
+  <div class="gallery-item">
+    <div class="tr-card static pinned">
+      <div class="tr-header">
+        <span class="drag-handle">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+        <div class="lang-bar">
+          <span class="lang-chip active">中文</span>
+          <span class="swap-btn" style="pointer-events:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </span>
+          <span class="lang-chip">英文</span>
+        </div>
+        <div class="header-actions">
+          <label class="src-toggle"><span>原文</span>
+            <span class="switch"><input type="checkbox" checked disabled><span class="track"><span class="thumb"></span></span></span>
+          </label>
+          <span class="icon-btn active">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </span>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="tr-source">
+        <div class="tr-source-inner">
+          <div class="tr-source-body">
+            <div class="panel-label">原文</div>
+            <div class="source-text">Most Spring Boot applications need very little Spring configuration.</div>
+          </div>
+        </div>
+      </div>
+      <div class="tr-result">
+        <div class="panel-label"><span>译文</span></div>
+        <div class="result-text">大多数 Spring Boot 应用只需要极少的 Spring 配置。</div>
+      </div>
+    </div>
+    <div class="cap">C · 已固定（pin 高亮，记住坐标）</div>
+  </div>
+
+  <!-- 4. 翻译中 -->
+  <div class="gallery-item">
+    <div class="tr-card static">
+      <div class="tr-header">
+        <span class="drag-handle">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+        <div class="lang-bar">
+          <span class="lang-chip">英文</span>
+          <span class="swap-btn" style="pointer-events:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </span>
+          <span class="lang-chip active">中文</span>
+        </div>
+        <div class="header-actions">
+          <label class="src-toggle"><span>原文</span>
+            <span class="switch"><input type="checkbox" checked disabled><span class="track"><span class="thumb"></span></span></span>
+          </label>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </span>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="tr-source">
+        <div class="tr-source-inner">
+          <div class="tr-source-body">
+            <div class="panel-label">原文</div>
+            <div class="source-text">You can use Spring Boot to create Java applications that can be started by using <code>java -jar</code>…</div>
+          </div>
+        </div>
+      </div>
+      <div class="tr-result">
+        <div class="panel-label"><span>译文</span></div>
+        <div class="result-text loading"><span class="spinner"></span>正在翻译…</div>
+      </div>
+    </div>
+    <div class="cap">D · 翻译中</div>
+  </div>
+
+  <!-- 5. 翻译失败 -->
+  <div class="gallery-item">
+    <div class="tr-card static">
+      <div class="tr-header">
+        <span class="drag-handle">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+        <div class="lang-bar">
+          <span class="lang-chip">英文</span>
+          <span class="swap-btn" style="pointer-events:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </span>
+          <span class="lang-chip active">中文</span>
+        </div>
+        <div class="header-actions">
+          <label class="src-toggle"><span>原文</span>
+            <span class="switch"><input type="checkbox" checked disabled><span class="track"><span class="thumb"></span></span></span>
+          </label>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </span>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="tr-source">
+        <div class="tr-source-inner">
+          <div class="tr-source-body">
+            <div class="panel-label">原文</div>
+            <div class="source-text">Provide a range of non-functional features that are common to large classes of projects…</div>
+          </div>
+        </div>
+      </div>
+      <div class="tr-result">
+        <div class="panel-label"><span>译文</span></div>
+        <div class="result-text error">翻译失败：请求超时</div>
+        <button type="button" class="retry-btn">↻ 重试</button>
+      </div>
+    </div>
+    <div class="cap">E · 翻译失败（可重试）</div>
+  </div>
+
+  <!-- 6. 未配置模型提供商 -->
+  <div class="gallery-item">
+    <div class="tr-card static">
+      <div class="tr-header">
+        <span class="drag-handle">
+          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+            <circle cx="3" cy="2.5" r="1.2"/><circle cx="9" cy="2.5" r="1.2"/>
+            <circle cx="3" cy="7" r="1.2"/><circle cx="9" cy="7" r="1.2"/>
+            <circle cx="3" cy="11.5" r="1.2"/><circle cx="9" cy="11.5" r="1.2"/>
+          </svg>
+        </span>
+        <div class="lang-bar">
+          <span class="lang-chip">英文</span>
+          <span class="swap-btn" style="pointer-events:none">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+            </svg>
+          </span>
+          <span class="lang-chip active">中文</span>
+        </div>
+        <div class="header-actions">
+          <label class="src-toggle"><span>原文</span>
+            <span class="switch"><input type="checkbox" disabled><span class="track"><span class="thumb"></span></span></span>
+          </label>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+            </svg>
+          </span>
+          <span class="icon-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+      <div class="tr-source" style="grid-template-rows:0fr">
+        <div class="tr-source-inner">
+          <div class="tr-source-body"></div>
+        </div>
+      </div>
+      <div class="tr-result">
+        <div class="panel-label"><span>译文</span></div>
+        <div class="result-text error">请先在扩展设置中选择模型提供商</div>
+        <button type="button" class="retry-btn">前往设置</button>
+      </div>
+    </div>
+    <div class="cap">F · 未配置模型提供商（原文已折叠）</div>
+  </div>
+
+  <!-- 7. 划词触发图标 -->
+  <div class="gallery-item">
+    <div class="tr-card static" style="width:320px; padding:16px; align-items:center; justify-content:center; min-height:96px;">
+      <div style="display:flex; align-items:flex-end; gap:10px; font-size:13px; color:#94a3b8;">
+        <span style="background:var(--hl); color:var(--fg); padding:2px 4px; border-radius:3px;">selected sentence</span>
+        <span class="selection-badge" style="position:static; box-shadow:0 3px 10px rgba(37,99,235,.4);">弹</span>
+      </div>
+    </div>
+    <div class="cap">G · 划词触发图标（贴在选区右下）</div>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  // ---------- 元素 ----------
+  var viewport = document.getElementById('viewport');
+  var page = document.getElementById('page');
+  var card = document.getElementById('trCard');
+  var header = document.getElementById('trHeader');
+  var srcText = document.getElementById('srcText');
+  var resultText = document.getElementById('resultText');
+  var srcLang = document.getElementById('srcLang');
+  var dstLang = document.getElementById('dstLang');
+  var swapBtn = document.getElementById('swapBtn');
+  var showSrc = document.getElementById('showSrc');
+  var trSource = document.getElementById('trSource');
+  var pinBtn = document.getElementById('pinBtn');
+  var closeBtn = document.getElementById('closeBtn');
+  var copyBtn = document.getElementById('copyBtn');
+  var badge = document.getElementById('selectionBadge');
+
+  var pinned = false;
+  var hideTimer = null;
+
+  // ---------- 卡片显示 / 定位 ----------
+  function showCard() {
+    clearTimeout(hideTimer);
+    card.classList.add('visible');
+  }
+
+  function scheduleHide() {
+    if (pinned) return;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      card.classList.remove('visible');
+    }, 200);
+  }
+
+  function setBusy() {
+    resultText.className = 'result-text loading';
+    resultText.innerHTML = '<span class="spinner"></span>正在翻译…';
+  }
+
+  function renderResult(zh) {
+    resultText.className = 'result-text';
+    resultText.textContent = zh;
+  }
+
+  // 把卡片放到锚点矩形下方，空间不足则翻到上方，并水平夹紧在视口内
+  function positionBelowAnchor(rect) {
+    var vp = viewport.getBoundingClientRect();
+    var cardW = 320;
+    var cardH = card.offsetHeight || 140;
+    var gap = 8;
+    var margin = 8;
+
+    var left = rect.left - vp.left;
+    left = Math.max(margin, Math.min(left, vp.width - cardW - margin));
+
+    var top = rect.bottom - vp.top + gap;
+    if (top + cardH > vp.height - margin) {
+      top = rect.top - vp.top - cardH - gap; // 翻转向上
+    }
+    top = Math.max(margin, Math.min(top, vp.height - cardH - margin));
+
+    card.style.left = left + 'px';
+    card.style.top = top + 'px';
+  }
+
+  // ---------- 悬停句子 ----------
+  function showSentenceFor(el) {
+    if (badge && !badge.classList.contains('hidden')) badge.classList.add('hidden');
+    srcText.textContent = el.textContent.trim();
+    showCard();
+    if (!pinned) {
+      setBusy();
+      positionBelowAnchor(el.getBoundingClientRect());
+      setTimeout(function () { renderResult(el.dataset.zh); }, 260);
+    } else {
+      // 固定时只更新内容，不动位置
+      setBusy();
+      setTimeout(function () { renderResult(el.dataset.zh); }, 260);
+    }
+  }
+
+  document.querySelectorAll('.sentence').forEach(function (el) {
+    el.addEventListener('mouseenter', function () { showSentenceFor(el); });
+    el.addEventListener('mouseleave', scheduleHide);
+  });
+
+  card.addEventListener('mouseenter', function () { clearTimeout(hideTimer); });
+  card.addEventListener('mouseleave', scheduleHide);
+
+  // ---------- 拖动 ----------
+  var dragging = false, dragOffX = 0, dragOffY = 0;
+
+  header.addEventListener('mousedown', function (e) {
+    if (e.target.closest('button, input, label, .src-toggle')) return;
+    dragging = true;
+    card.classList.add('dragging');
+    var cr = card.getBoundingClientRect();
+    dragOffX = e.clientX - cr.left;
+    dragOffY = e.clientY - cr.top;
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', function (e) {
+    if (!dragging) return;
+    var vp = viewport.getBoundingClientRect();
+    var x = e.clientX - dragOffX - vp.left;
+    var y = e.clientY - dragOffY - vp.top;
+    x = Math.max(8, Math.min(x, vp.width - card.offsetWidth - 8));
+    y = Math.max(8, Math.min(y, vp.height - card.offsetHeight - 8));
+    card.style.left = x + 'px';
+    card.style.top = y + 'px';
+  });
+
+  document.addEventListener('mouseup', function () {
+    if (!dragging) return;
+    dragging = false;
+    card.classList.remove('dragging');
+  });
+
+  // ---------- 关闭原文开关 ----------
+  showSrc.addEventListener('change', function () {
+    trSource.classList.toggle('collapsed', !showSrc.checked);
+  });
+
+  // ---------- 固定 pin ----------
+  pinBtn.addEventListener('click', function () {
+    pinned = !pinned;
+    pinBtn.classList.toggle('active', pinned);
+    card.classList.toggle('pinned', pinned);
+    pinBtn.title = pinned ? '取消固定' : '固定当前位置';
+  });
+
+  // ---------- 关闭 ----------
+  closeBtn.addEventListener('click', function () {
+    card.classList.remove('visible');
+    badge.classList.add('hidden');
+  });
+
+  // ---------- 语言交换 ----------
+  swapBtn.addEventListener('click', function () {
+    var t = srcLang.textContent;
+    srcLang.textContent = dstLang.textContent;
+    dstLang.textContent = t;
+    swapBtn.classList.toggle('spin');
+  });
+
+  // ---------- 复制 ----------
+  copyBtn.addEventListener('click', function () {
+    copyBtn.classList.add('copied');
+    copyBtn.querySelector('.copy-label').textContent = '已复制';
+    setTimeout(function () {
+      copyBtn.classList.remove('copied');
+      copyBtn.querySelector('.copy-label').textContent = '复制';
+    }, 1200);
+  });
+
+  // ---------- 划词触发：选中文字后显示【弹】图标 ----------
+  var selectedText = '';
+
+  page.addEventListener('mouseup', function () {
+    var sel = window.getSelection();
+    var text = sel ? sel.toString().trim() : '';
+    if (!text) { badge.classList.add('hidden'); return; }
+    selectedText = text;
+    var range = sel.getRangeAt(0);
+    var rect = range.getBoundingClientRect();
+    var vp = viewport.getBoundingClientRect();
+    badge.style.left = (rect.right - vp.left + 2) + 'px';
+    badge.style.top = (rect.bottom - vp.top + 2) + 'px';
+    badge.classList.remove('hidden');
+  });
+
+  page.addEventListener('mousedown', function () { badge.classList.add('hidden'); });
+
+  badge.addEventListener('click', function (e) {
+    e.stopPropagation();
+    badge.classList.add('hidden');
+    // 用选区文本打开卡片
+    if (selectedText) {
+      srcText.textContent = selectedText.length > 160 ? selectedText.slice(0, 160) + '…' : selectedText;
+      showCard();
+      setBusy();
+      if (!pinned) {
+        var vp = viewport.getBoundingClientRect();
+        var br = badge.getBoundingClientRect();
+        positionBelowAnchor({
+          left: br.left,
+          right: br.right,
+          top: br.top,
+          bottom: br.bottom
+        });
+      }
+      setTimeout(function () {
+        renderResult('（模拟译文·划词）' + selectedText);
+      }, 320);
+    }
+  });
+})();
+</script>
+</body>
+</html>

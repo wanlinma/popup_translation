@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Popup 原型 · popup_translation</title>
+<style>
+  :root {
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --primary-light: #eff6ff;
+    --on-primary: #ffffff;
+    --bg: #f1f3f5;
+    --surface: #ffffff;
+    --fg: #1a2332;
+    --muted-fg: #64748b;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --success: #16a34a;
+    --radius: 8px;
+    --radius-sm: 6px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #dde1e6;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 16px;
+    gap: 16px;
+  }
+
+  .stage-label {
+    font-size: 12px;
+    color: #6b7280;
+    letter-spacing: 0.5px;
+  }
+
+  /* ===== Popup 容器（模拟 Chrome 弹窗尺寸 360×~560） ===== */
+  .popup {
+    width: 360px;
+    background: var(--surface);
+    border-radius: 12px;
+    box-shadow: 0 10px 32px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    overflow: hidden;
+  }
+
+  .popup-body {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* ===== 自定义下拉 ===== */
+  .provider-select { position: relative; }
+
+  .provider-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+    transition: border-color 150ms;
+  }
+  .provider-trigger:hover { border-color: var(--primary); }
+  .provider-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+  .provider-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--success);
+    flex: none;
+  }
+  .provider-name { font-size: 13px; font-weight: 600; color: var(--fg); }
+  .provider-model { font-size: 12px; color: var(--muted-fg); }
+  .provider-trigger .chevron {
+    margin-left: auto;
+    flex: none;
+    color: var(--muted-fg);
+    transition: transform 150ms;
+  }
+  .provider-select.open .chevron { transform: rotate(180deg); }
+
+  .provider-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0; right: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+    z-index: 10;
+    display: none;
+    overflow: hidden;
+  }
+  .provider-select.open .provider-menu { display: block; }
+
+  .provider-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .provider-option:hover { background: var(--primary-light); }
+  .provider-option.selected { background: var(--primary-light); font-weight: 600; }
+  .provider-option .model { color: var(--muted-fg); font-weight: 400; margin-left: auto; font-size: 12px; }
+
+  /* ===== 域名区块 ===== */
+  .site-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--surface);
+  }
+
+  .site-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .site-row .globe { color: var(--muted-fg); flex: none; }
+  .site-host { font-size: 13px; font-weight: 500; color: var(--fg); }
+
+  .row-label { font-size: 12px; color: var(--muted-fg); }
+
+  /* ===== 开关 ===== */
+  .switch {
+    position: relative;
+    margin-left: auto;
+    width: 34px; height: 20px;
+    flex: none;
+    cursor: pointer;
+  }
+  .switch input {
+    position: absolute;
+    opacity: 0;
+    width: 100%; height: 100%;
+    margin: 0;
+    cursor: pointer;
+    z-index: 1;
+  }
+  .switch .track {
+    position: absolute;
+    inset: 0;
+    background: var(--border-strong);
+    border-radius: 10px;
+    transition: background 180ms;
+  }
+  .switch .thumb {
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    transition: transform 180ms;
+  }
+  .switch input:checked + .track { background: var(--primary); }
+  .switch input:checked + .track .thumb { transform: translateX(14px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  /* ===== 按钮 ===== */
+  .btn {
+    font-family: inherit;
+    font-size: 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    padding: 6px 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 150ms, border-color 150ms;
+  }
+  .btn:hover { background: #f8fafc; border-color: var(--muted-fg); }
+  .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+  .btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+  }
+  .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn-primary:disabled { opacity: 0.55; cursor: default; }
+
+  .btn-icon {
+    padding: 5px;
+    border: 1px solid transparent;
+    color: var(--muted-fg);
+  }
+  .btn-icon:hover { background: #f1f5f9; border-color: var(--border); color: var(--fg); }
+
+  .page-translate { align-self: flex-start; }
+
+  /* ===== 划词行 ===== */
+  .divider { border: none; border-top: 1px solid var(--border); }
+
+  .feature-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+  }
+  .feature-row .row-label { color: var(--fg); font-size: 13px; font-weight: 500; }
+
+  /* ===== 语言方向 ===== */
+  .lang-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .lang-chip {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: var(--muted-fg);
+    border: 1px solid transparent;
+    min-width: 48px;
+    text-align: center;
+  }
+  .lang-chip.active {
+    background: var(--primary-light);
+    color: var(--primary);
+    border-color: #bfdbfe;
+  }
+  .swap-btn {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--muted-fg);
+    padding: 4px;
+    border-radius: 50%;
+    display: flex;
+  }
+  .swap-btn:hover { color: var(--primary); background: var(--primary-light); }
+  .swap-btn:focus-visible { outline: 2px solid var(--primary); }
+  .swap-btn svg { transition: transform 200ms ease; }
+  .swap-btn.spin svg { transform: rotate(180deg); }
+
+  /* ===== 输入 / 输出 ===== */
+  .translate-input {
+    width: 100%;
+    min-height: 64px;
+    resize: vertical;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 8px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--fg);
+  }
+  .translate-input:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+  .translate-input::placeholder { color: #94a3b8; }
+
+  .translate-actions { display: flex; justify-content: center; }
+
+  .result-box {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #f8fafc;
+    min-height: 56px;
+    padding: 8px 10px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--fg);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .result-box .result-text { flex: 1; }
+  .result-box .empty { color: #94a3b8; }
+  .result-box .copy-btn { flex: none; margin-top: -1px; }
+  .result-box .copy-btn .check { display: none; color: var(--success); }
+  .result-box .copy-btn.copied .check { display: block; }
+  .result-box .copy-btn.copied .copy { display: none; }
+
+  .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,0.4);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 700ms linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .switch .track, .switch .thumb, .provider-trigger .chevron, .swap-btn svg { transition: none; }
+    .spinner { animation-duration: 1.5s; }
+  }
+</style>
+</head>
+<body>
+
+<div class="stage-label">Chrome Popup 原型 · 360px</div>
+
+<div class="popup" role="application" aria-label="翻译助手弹窗">
+  <div class="popup-body">
+
+    <!-- model_provider 选择 -->
+    <div class="provider-select" id="providerSelect">
+      <button type="button" class="provider-trigger" id="providerTrigger"
+              aria-haspopup="listbox" aria-expanded="false" aria-label="选择 model_provider">
+        <span class="provider-dot" aria-hidden="true"></span>
+        <span class="provider-name" id="providerName">ollama</span>
+        <span class="provider-model" id="providerModel">qwen2.5:7b</span>
+        <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="m6 9 6 6 6-6"/>
+        </svg>
+      </button>
+      <div class="provider-menu" role="listbox" aria-label="model_provider 列表">
+        <div class="provider-option selected" role="option" data-name="ollama" data-model="qwen2.5:7b" tabindex="0">
+          ollama <span class="model">qwen2.5:7b</span>
+        </div>
+        <div class="provider-option" role="option" data-name="deepseek" data-model="deepseek-chat" tabindex="0">
+          deepseek <span class="model">deepseek-chat</span>
+        </div>
+        <div class="provider-option" role="option" data-name="openai" data-model="gpt-4o-mini" tabindex="0">
+          openai <span class="model">gpt-4o-mini</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 域名 + 自动翻译 + 翻译此页 -->
+    <div class="site-card">
+      <div class="site-row">
+        <svg class="globe" width="15" height="15" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+        <span class="site-host" id="siteHost">spring.io</span>
+        <span class="row-label">自动翻译</span>
+        <label class="switch">
+          <input type="checkbox" id="autoTranslate" aria-label="开启 spring.io 自动翻译">
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+      </div>
+      <button type="button" class="btn page-translate" id="translatePageBtn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 5h16v14H4z"/><path d="M4 10h16M9 5v14"/>
+        </svg>
+        翻译此页
+      </button>
+    </div>
+
+    <hr class="divider">
+
+    <!-- 划词翻译 -->
+    <div class="feature-row">
+      <span class="row-label">划词翻译</span>
+      <label class="switch">
+        <input type="checkbox" id="selectionTranslate" aria-label="启用划词翻译，对所有页面生效" checked>
+        <span class="track"><span class="thumb"></span></span>
+      </label>
+    </div>
+
+    <hr class="divider">
+
+    <!-- 文本翻译 -->
+    <div class="lang-bar" aria-label="翻译方向">
+      <span class="lang-chip" id="srcLang">中文</span>
+      <button type="button" class="swap-btn" id="swapBtn" aria-label="交换翻译方向">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>
+        </svg>
+      </button>
+      <span class="lang-chip" id="dstLang">英文</span>
+    </div>
+
+    <textarea class="translate-input" id="inputText" placeholder="输入要翻译的内容…"
+              aria-label="输入要翻译的内容"></textarea>
+
+    <div class="translate-actions">
+      <button type="button" class="btn btn-primary" id="translateBtn">
+        <span class="btn-label">翻译</span>
+      </button>
+    </div>
+
+    <div class="result-box">
+      <span class="result-text empty" id="resultText">译文……</span>
+      <button type="button" class="btn btn-icon copy-btn" id="copyBtn" aria-label="复制译文">
+        <svg class="copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+        <svg class="check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 6 9 17l-5-5"/>
+        </svg>
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function () {
+  // ---- model_provider 下拉 ----
+  var select = document.getElementById('providerSelect');
+  var trigger = document.getElementById('providerTrigger');
+
+  trigger.addEventListener('click', function () {
+    var open = select.classList.toggle('open');
+    trigger.setAttribute('aria-expanded', open);
+  });
+
+  document.querySelectorAll('.provider-option').forEach(function (opt) {
+    opt.addEventListener('click', function () {
+      document.querySelectorAll('.provider-option').forEach(function (o) {
+        o.classList.remove('selected');
+      });
+      opt.classList.add('selected');
+      document.getElementById('providerName').textContent = opt.dataset.name;
+      document.getElementById('providerModel').textContent = opt.dataset.model;
+      select.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+    });
+  });
+
+  document.addEventListener('click', function (e) {
+    if (!select.contains(e.target)) {
+      select.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  // ---- 翻译此页（原型仅做按钮状态反馈） ----
+  var pageBtn = document.getElementById('translatePageBtn');
+  pageBtn.addEventListener('click', function () {
+    if (pageBtn.disabled) return;
+    pageBtn.disabled = true;
+    var original = pageBtn.innerHTML;
+    pageBtn.innerHTML = '翻译中…';
+    setTimeout(function () {
+      pageBtn.innerHTML = '已翻译 · 点击重新翻译';
+      setTimeout(function () {
+        pageBtn.innerHTML = original;
+        pageBtn.disabled = false;
+      }, 1500);
+    }, 900);
+  });
+
+  // ---- 语言方向交换（真实实现中会持久化到 localStorage） ----
+  var swapBtn = document.getElementById('swapBtn');
+  var src = document.getElementById('srcLang');
+  var dst = document.getElementById('dstLang');
+  swapBtn.addEventListener('click', function () {
+    var t = src.textContent;
+    src.textContent = dst.textContent;
+    dst.textContent = t;
+    swapBtn.classList.toggle('spin');
+  });
+
+  // ---- 模拟翻译 ----
+  var translateBtn = document.getElementById('translateBtn');
+  var resultText = document.getElementById('resultText');
+  var copyBtn = document.getElementById('copyBtn');
+
+  translateBtn.addEventListener('click', function () {
+    var input = document.getElementById('inputText').value.trim();
+    if (!input || translateBtn.disabled) return;
+
+    translateBtn.disabled = true;
+    var label = translateBtn.querySelector('.btn-label');
+    label.innerHTML = '<span class="spinner" style="vertical-align:-2px"></span> 翻译中';
+    resultText.classList.remove('empty');
+    resultText.textContent = '…';
+
+    setTimeout(function () {
+      var isZh2En = src.textContent === '中文';
+      resultText.textContent = isZh2En
+        ? '(模拟译文) ' + input.slice(0, 30) + ' → English result…'
+        : '(模拟译文) ' + input.slice(0, 30) + ' → 中文结果…';
+      label.textContent = '翻译';
+      translateBtn.disabled = false;
+    }, 800);
+  });
+
+  // ---- 复制反馈 ----
+  copyBtn.addEventListener('click', function () {
+    if (resultText.classList.contains('empty')) return;
+    copyBtn.classList.add('copied');
+    setTimeout(function () { copyBtn.classList.remove('copied'); }, 1200);
+  });
+})();
+</script>
+</body>
+</html>
