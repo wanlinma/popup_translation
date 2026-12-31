@@ -20,6 +20,12 @@ import type {
   TranslateSelectionRequest,
   TranslateSelectionResponse,
 } from '@/utils/messages';
+import {
+  createTranslationWorkers,
+  prepareTranslationWorker,
+  recordTranslationCall,
+  type TranslationWorker,
+} from '@/utils/translationWorker';
 import badgeIconUrl from '@/assets/img/pop.jpg';
 import { TextHighlighter, type HighlightGroup, type HighlightStats } from './textHighlighter';
 
@@ -113,12 +119,10 @@ function applyHighlightStats(stats: HighlightStats) {
   refreshHoverCard();
 }
 
-// ------------ 自动翻译：批量翻译管线 ------------
+// ------------ 自动翻译：6 个独立会话的单句翻译管线 ------------
 
-/** 每批句数（一次发给 LLM 的句子数） */
-const BATCH_SIZE = 10;
-/** 同时进行的批次数：默认 3 路并行，即同时翻译约 30 句 */
-const MAX_CONCURRENT_BATCHES = 3;
+/** 每个 worker 同时只处理一句，历史仅保存在当前页面内存。 */
+let translationWorkers = createTranslationWorkers();
 /** 单句最多额外重试次数（批次失败 / 句子缺失时回队重试） */
 const MAX_BATCH_RETRIES = 1;
 
@@ -138,6 +142,7 @@ function resetTranslationPipeline() {
   translateGeneration++;
   translationQueue = [];
   inFlightBatches = 0;
+  translationWorkers = createTranslationWorkers();
   pendingGroupIds.clear();
   retryCountMap.clear();
   progressVisible.value = false;
@@ -160,18 +165,6 @@ function updateProgressVisibility() {
   progressVisible.value = hasPendingTranslationWork();
 }
 
-/** 批次的相邻上下文：取该批第一句之前最近的 2 个句子组（含已有译文），帮助模型保持术语一致 */
-function collectBatchContext(batch: { id: string; text: string }[]) {
-  const all = highlighter.getGroups();
-  const firstIndex = all.findIndex((g) => g.id === batch[0]?.id);
-  if (firstIndex <= 0) return undefined;
-  const context = all
-      .slice(Math.max(0, firstIndex - 2), firstIndex)
-      .filter((g) => g.text.trim())
-      .map((g) => ({ original: g.text, translation: g.translation }));
-  return context.length ? context : undefined;
-}
-
 /** 把失败 / 缺失的句子回队重试（超过重试上限则放弃，悬停卡片保持「尚未翻译」） */
 function requeueFailedItems(batch: { id: string; text: string }[]) {
   const retry: { id: string; text: string }[] = [];
@@ -188,8 +181,8 @@ function requeueFailedItems(batch: { id: string; text: string }[]) {
   }
 }
 
-/** 发送一批翻译请求，把结果按 groupId 回填到对应的标识文本（悬停卡片即可匹配到该句译文） */
-async function dispatchBatch(batch: { id: string; text: string }[], generation: number) {
+/** 每次发送一句，按 groupId 回填结果；同一 worker 的请求严格串行。 */
+async function dispatchBatch(batch: { id: string; text: string }[], generation: number, worker: TranslationWorker) {
   const failed: { id: string; text: string }[] = [];
   try {
     const request: TranslateBatchRequest = {
@@ -198,12 +191,19 @@ async function dispatchBatch(batch: { id: string; text: string }[], generation: 
       sourceLang: sourceLang.value,
       targetLang: targetLang.value,
       items: batch,
-      context: collectBatchContext(batch),
+      history: worker.history.map((turn) => ({ ...turn })),
     };
     const response = await browser.runtime.sendMessage(request) as TranslateBatchResponse | undefined;
     if (generation !== translateGeneration) return; // 已关闭自动翻译，丢弃在途结果
+    if (response?.modelCalled) {
+      const item = batch[0]!;
+      const translation = response.ok
+          ? response.items.find((result) => result.id === item.id)?.translation
+          : undefined;
+      recordTranslationCall(worker, item.text, translation);
+    }
     if (!response?.ok) {
-      console.warn('[弹框翻译] 批量翻译失败：', response?.message);
+      console.warn('[弹框翻译] 单句自动翻译失败：', response?.message);
       failed.push(...batch);
       return;
     }
@@ -219,29 +219,34 @@ async function dispatchBatch(batch: { id: string; text: string }[], generation: 
     }
   } catch (err) {
     if (generation !== translateGeneration) return;
-    console.warn('[弹框翻译] 批量翻译请求失败：', err);
+    console.warn('[弹框翻译] 单句自动翻译请求失败：', err);
     failed.push(...batch);
   } finally {
     if (generation === translateGeneration) {
       if (failed.length) requeueFailedItems(failed);
+      worker.busy = false;
       inFlightBatches = Math.max(0, inFlightBatches - 1);
       pumpTranslationQueue();
     }
   }
 }
 
-/** 从队列取批发送：同时最多 MAX_CONCURRENT_BATCHES 批（默认 3 批 × 10 句 = 30 句）并行 */
+/** 给空闲 worker 分配一句；每个 worker 每 10 次模型调用重置历史。 */
 function pumpTranslationQueue() {
   if (!autoTranslateActive.value) {
     updateProgressVisibility();
     return;
   }
-  while (inFlightBatches < MAX_CONCURRENT_BATCHES && translationQueue.length > 0) {
-    const batch = translationQueue.splice(0, BATCH_SIZE);
+  for (const worker of translationWorkers) {
+    if (translationQueue.length === 0) break;
+    if (worker.busy) continue;
+    prepareTranslationWorker(worker);
+    const batch = translationQueue.splice(0, 1);
     batch.forEach((item) => pendingGroupIds.add(item.id));
     const generation = translateGeneration;
+    worker.busy = true;
     inFlightBatches++;
-    void dispatchBatch(batch, generation);
+    void dispatchBatch(batch, generation, worker);
   }
   updateProgressVisibility();
   refreshHoverCard();

@@ -1,4 +1,4 @@
-import { HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import {
   DEFAULT_LLM_TIMEOUT_MS,
@@ -15,6 +15,8 @@ export interface TranslateTextOptions {
   /** 域名级提示词（可选，设置后会拼入系统提示词） */
   domainPrompt?: string;
   timeoutMs?: number;
+  /** 当前 worker 的短期会话历史，仅用于自动翻译 */
+  history?: { original: string; translation: string }[];
 }
 
 export interface TranslateTextResult {
@@ -50,6 +52,10 @@ export async function translateText(
       provider,
       [
         new SystemMessage(buildSystemPrompt(options)),
+        ...(options.history ?? []).flatMap((turn) => [
+          new HumanMessage(turn.original),
+          new AIMessage(turn.translation),
+        ]),
         new HumanMessage(options.text),
       ],
       { timeoutMs }

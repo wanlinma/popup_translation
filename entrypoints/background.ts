@@ -7,7 +7,7 @@ import {
 } from '@/utils/db';
 import { describeError } from '@/utils/llm';
 import { hasHostPermission, HOST_PERMISSION_HINT } from '@/utils/permissions';
-import { TRANSLATE_TIMEOUT_MS, translateBatch, translateText } from '@/utils/translate';
+import { TRANSLATE_TIMEOUT_MS, translateText } from '@/utils/translate';
 import type {
   GetAutoTranslateStateRequest,
   GetAutoTranslateStateResponse,
@@ -86,9 +86,8 @@ async function handleTranslateSelection(
 }
 
 /**
- * 自动翻译场景的批量翻译：一批 ≤10 句。
- * 先逐条按 域名+原文 查缓存；未命中的句子用批内序号 1..N 一起送模型（结构化输出，带上下文），
- * 结果按序号映射回 item id 并写入缓存（与划词翻译共用同一缓存）。
+ * 自动翻译每次只处理一句，缓存未命中时携带页面 worker 的内存历史调用模型。
+ * 沿用 translateBatch 消息名称，禁止将多句合并发送给模型。
  */
 async function handleTranslateBatch(
     request: TranslateBatchRequest
@@ -99,9 +98,13 @@ async function handleTranslateBatch(
   if (items.length === 0) {
     return { ok: false, code: 'EMPTY_TEXT', message: '没有可翻译的文本' };
   }
+  if (items.length !== 1) {
+    return { ok: false, code: 'ERROR', message: '自动翻译每次只支持一句文本' };
+  }
   const domain = request.domain?.trim() ?? '';
+  let modelCalled = false;
   try {
-    // 1) 缓存命中的直接返回，未命中的送模型
+    // 缓存命中的直接返回，不占用 worker 的模型调用次数
     const results = new Map<string, { translation: string; fromCache: boolean }>();
     const misses: { id: string; text: string }[] = [];
     if (domain) {
@@ -131,23 +134,23 @@ async function handleTranslateBatch(
         return { ok: false, code: 'NO_PERMISSION', message: accessError };
       }
       const domainRecord = domain ? await getTranslationDomain(domain) : undefined;
-      const batchResult = await translateBatch(provider, {
-        items: misses.map((item, i) => ({ index: i + 1, text: item.text })),
-        sourceLang: request.sourceLang,
-        targetLang: request.targetLang,
-        domainPrompt: domainRecord?.prompt || undefined,
-        context: request.context,
-      });
       const newEntries: { domain: string; original: string; translation: string }[] = [];
-      for (const [index, translation] of batchResult.translations) {
-        const item = misses[index - 1];
-        if (!item) continue;
+      for (const item of misses) {
+        modelCalled = true;
+        const result = await translateText(provider, {
+          text: item.text,
+          sourceLang: request.sourceLang,
+          targetLang: request.targetLang,
+          domainPrompt: domainRecord?.prompt || undefined,
+          history: request.history?.slice(-10),
+        });
+        const translation = result.output.trim();
+        if (!translation) {
+          failedIds.push(item.id);
+          continue;
+        }
         results.set(item.id, { translation, fromCache: false });
         if (domain) newEntries.push({ domain, original: item.text, translation });
-      }
-      for (const index of batchResult.missing) {
-        const item = misses[index - 1];
-        if (item) failedIds.push(item.id);
       }
       if (newEntries.length > 0) {
         try {
@@ -166,10 +169,11 @@ async function handleTranslateBatch(
         fromCache: results.get(item.id)?.fromCache ?? false,
       })),
       failedIds,
+      modelCalled,
     };
   } catch (error) {
-    console.error('[弹框翻译] 批量翻译失败：', error);
-    return { ok: false, code: 'ERROR', message: describeError(error, TRANSLATE_TIMEOUT_MS) };
+    console.error('[弹框翻译] 单句自动翻译失败：', error);
+    return { ok: false, code: 'ERROR', message: describeError(error, TRANSLATE_TIMEOUT_MS), modelCalled };
   }
 }
 

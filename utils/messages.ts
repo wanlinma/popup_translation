@@ -20,7 +20,7 @@ export interface OpenOptionsPageRequest {
   type: 'openOptionsPage';
 }
 
-/** 自动翻译场景：content script 请求 background 批量翻译一批句子（一次 ≤10 句） */
+/** 自动翻译场景：沿用消息名称，每次只翻译一句 */
 export interface TranslateBatchRequest {
   type: 'translateBatch';
   /** 当前网站域名，用于匹配翻译缓存与域名提示词 */
@@ -29,13 +29,13 @@ export interface TranslateBatchRequest {
   targetLang: string;
   /** 待翻译句子；id 为页面标识文本的 groupId，background 原样回传用于匹配 */
   items: { id: string; text: string }[];
-  /** 相邻句子上下文（原文/可能的译文），提升术语与语气一致性 */
-  context?: { original: string; translation?: string }[];
+  /** 当前 worker 的历史请求与回复（最多 10 轮） */
+  history?: { original: string; translation: string }[];
 }
 
 export type TranslateBatchErrorCode = 'EMPTY_TEXT' | 'NO_PROVIDER' | 'NO_PERMISSION' | 'ERROR';
 
-export type TranslateBatchResponse =
+export type TranslateBatchResponse = (
     | {
       ok: true;
       /** 与请求 items 一一对应（缓存命中 + 模型翻译）；翻译失败/缺失的 translation 为空串 */
@@ -43,7 +43,8 @@ export type TranslateBatchResponse =
       /** 没能翻译出结果的 item id（调用方可重试或跳过） */
       failedIds: string[];
     }
-    | { ok: false; code: TranslateBatchErrorCode; message: string };
+    | { ok: false; code: TranslateBatchErrorCode; message: string }
+) & { modelCalled?: boolean };
 
 /** content script 启动时询问当前域名是否已开启自动翻译 */
 export interface GetAutoTranslateStateRequest {
